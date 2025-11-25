@@ -42,3 +42,6 @@ restart
 run all
 restart
 run all
+close_sim
+launch_simulation
+source vtf_tps_edges_test.tcl
