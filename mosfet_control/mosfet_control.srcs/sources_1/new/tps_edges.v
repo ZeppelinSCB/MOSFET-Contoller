@@ -9,6 +9,9 @@ module tps_edges(
     input sys_clk_p,
     input sys_clk_n,
     input rst_n,
+    input [9:0] D0,
+    input [9:0] D1,
+    input [9:0] D2,
     output reg Q1,
     output reg Q2,
     output reg Q3,
@@ -22,27 +25,49 @@ module tps_edges(
 // Parameters - Timing Configuration
 parameter CYCLE_PERIOD = 32'd10000;  // T in clock cycles
 
-// Phase shift parameters (in percentage with 0.001% precision)
-// Range: 0 to 100000, where 100000 = 100.000%, 1000 = 1.000%, 1 = 0.001%
-// Examples: 5500 = 5.500%, 1250 = 1.250%, 50 = 0.050%
-parameter D0 = 32'd0;   // External Phase shift D₀ (in 0.001% units)
-parameter D1 = 32'd0;   // H1 internal shift D₁ (in 0.001% units)
-parameter D2 = 32'd0;   // H2 internal shift D₂ (in 0.001% units)
-
 // Internal signals
 wire sys_clk;
 reg [31:0] cycle_counter;
+reg [9:0] D0_last_state;
+reg [9:0] D1_last_state;
+reg [9:0] D2_last_state;
 
-// Convert percentage parameters to clock cycles
+// Phase shift in clock cycles
 wire [31:0] D0_cycles;
 wire [31:0] D1_cycles;
 wire [31:0] D2_cycles;
 
+//Correction in clock cycles
+wire [31:0] C0_cycles;
+wire [31:0] C1_cycles;
+wire [31:0] C2_cycles;
+
 // Conversion: cycles = (PERIOD * percentage) / 100000
 // Using 64-bit intermediate to prevent overflow
-assign D0_cycles = ((64'd0 + CYCLE_PERIOD) * D0) / 64'd100000;
-assign D1_cycles = ((64'd0 + CYCLE_PERIOD) * D1) / 64'd100000;
-assign D2_cycles = ((64'd0 + CYCLE_PERIOD) * D2) / 64'd100000;
+assign D0_cycles = ((64'd0 + CYCLE_PERIOD) * D0) / 64'd1000;
+assign D1_cycles = ((64'd0 + CYCLE_PERIOD) * D1) / 64'd1000;
+assign D2_cycles = ((64'd0 + CYCLE_PERIOD) * D2) / 64'd1000;
+
+wire [31:0] D0_last_cycles = ((64'd0 + CYCLE_PERIOD) * D0_last_sate) / 64'd1000;
+wire [31:0] D1_last_cycles = ((64'd0 + CYCLE_PERIOD) * D1_last_sate) / 64'd1000;
+wire [31:0] D2_last_cycles = ((64'd0 + CYCLE_PERIOD) * D2_last_sate) / 64'd1000;
+// Corrections: c_i = ΔD_i/4 = (D_i - D_i_prev)/4
+assign C0_cycles = (D0_cycles - D0_last_cycles) >> 2;
+assign C1_cycles = (D1_cycles - D1_last_cycles) >> 2;
+assign C2_cycles = (D2_cycles - D2_last_cycles) >> 2;
+// Store previous values at end of each cycle
+always @(posedge sys_clk) begin
+    if (!rst_n) begin
+        D0_last_state <= 10'd0;
+        D1_last_state <= 10'd0;
+        D2_last_state <= 10'd0;
+    end
+    else if (cycle_counter == CYCLE_PERIOD - 1) begin
+        D0_last_state <= D0;
+        D1_last_state <= D1;
+        D2_last_state <= D2;
+    end
+end
 
 // Key frame thresholds (in clock cycles)
 wire [31:0] t1_threshold;
@@ -56,16 +81,24 @@ wire [31:0] t8_threshold;
 
 // Calculate normalized thresholds (without dynamic corrections c0=c1=c2=0)
 // t*₁ = 0.25 - D₀/2 - D₁/2
-assign t1_threshold = (CYCLE_PERIOD >> 2) - (D0_cycles >> 1) - (D1_cycles >> 1);
+assign t1_threshold = 
+    (CYCLE_PERIOD >> 2) - (D0_cycles >> 1) - (D1_cycles >> 1) 
+    + (C0_cycles - C1_cycles);
 
 // t*₂ = 0.25 - D₀/2 + D₁/2
-assign t2_threshold = (CYCLE_PERIOD >> 2) - (D0_cycles >> 1) + (D1_cycles >> 1);
+assign t2_threshold = 
+    (CYCLE_PERIOD >> 2) - (D0_cycles >> 1) + (D1_cycles >> 1) 
+    + (C0_cycles + C1_cycles);
 
 // t*₃ = 0.25 + D₀/2 - D₂/2
-assign t3_threshold = (CYCLE_PERIOD >> 2) + (D0_cycles >> 1) - (D2_cycles >> 1);
+assign t3_threshold = 
+    (CYCLE_PERIOD >> 2) + (D0_cycles >> 1) - (D2_cycles >> 1)
+    + (-C0_cycles-C2_cycles);
 
 // t*₄ = 0.25 + D₀/2 + D₂/2
-assign t4_threshold = (CYCLE_PERIOD >> 2) + (D0_cycles >> 1) + (D2_cycles >> 1);
+assign t4_threshold = 
+    (CYCLE_PERIOD >> 2) + (D0_cycles >> 1) + (D2_cycles >> 1)
+    + (-C0_cycles+C2_cycles);
 
 // t*₅ = 0.75 - D₀/2 - D₁/2
 assign t5_threshold = (3 * CYCLE_PERIOD >> 2) - (D0_cycles >> 1) - (D1_cycles >> 1);
