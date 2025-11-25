@@ -1,17 +1,18 @@
-`timescale 1ns / 1ns
+`timescale 1ns / 1ps
 //////////////////////////////////////////////////////////////////////////////////
 // Module Name: tps_edges
-// Description: Three-Phase Shift (TPS) edge generator without dynamic corrections
+// Description: Three-Phase Shift (TPS) edge generator with dynamic corrections
 //              Generates 8 output signals (Q1-Q8) with precise timing control
+//              D0, D1, D2 are now inputs for dynamic control
 //////////////////////////////////////////////////////////////////////////////////
 
 module tps_edges(
     input sys_clk_p,
     input sys_clk_n,
     input rst_n,
-    input [9:0] D0,
-    input [9:0] D1,
-    input [9:0] D2,
+    input [9:0] D0,      // Now an input
+    input [9:0] D1,      // Now an input
+    input [9:0] D2,      // Now an input
     output reg Q1,
     output reg Q2,
     output reg Q3,
@@ -37,24 +38,26 @@ wire [31:0] D0_cycles;
 wire [31:0] D1_cycles;
 wire [31:0] D2_cycles;
 
-//Correction in clock cycles
+// Correction in clock cycles
 wire [31:0] C0_cycles;
 wire [31:0] C1_cycles;
 wire [31:0] C2_cycles;
 
-// Conversion: cycles = (PERIOD * percentage) / 100000
+// Conversion: cycles = (PERIOD * percentage) / 1000
 // Using 64-bit intermediate to prevent overflow
 assign D0_cycles = ((64'd0 + CYCLE_PERIOD) * D0) / 64'd1000;
 assign D1_cycles = ((64'd0 + CYCLE_PERIOD) * D1) / 64'd1000;
 assign D2_cycles = ((64'd0 + CYCLE_PERIOD) * D2) / 64'd1000;
 
-wire [31:0] D0_last_cycles = ((64'd0 + CYCLE_PERIOD) * D0_last_sate) / 64'd1000;
-wire [31:0] D1_last_cycles = ((64'd0 + CYCLE_PERIOD) * D1_last_sate) / 64'd1000;
-wire [31:0] D2_last_cycles = ((64'd0 + CYCLE_PERIOD) * D2_last_sate) / 64'd1000;
+wire [31:0] D0_last_cycles = ((64'd0 + CYCLE_PERIOD) * D0_last_state) / 64'd1000;
+wire [31:0] D1_last_cycles = ((64'd0 + CYCLE_PERIOD) * D1_last_state) / 64'd1000;
+wire [31:0] D2_last_cycles = ((64'd0 + CYCLE_PERIOD) * D2_last_state) / 64'd1000;
+
 // Corrections: c_i = ΔD_i/4 = (D_i - D_i_prev)/4
 assign C0_cycles = (D0_cycles - D0_last_cycles) >> 2;
 assign C1_cycles = (D1_cycles - D1_last_cycles) >> 2;
 assign C2_cycles = (D2_cycles - D2_last_cycles) >> 2;
+
 // Store previous values at end of each cycle
 always @(posedge sys_clk) begin
     if (!rst_n) begin
@@ -79,26 +82,26 @@ wire [31:0] t6_threshold;
 wire [31:0] t7_threshold;
 wire [31:0] t8_threshold;
 
-// Calculate normalized thresholds (without dynamic corrections c0=c1=c2=0)
-// t*₁ = 0.25 - D₀/2 - D₁/2
+// Calculate thresholds with dynamic corrections
+// t*₁ = 0.25 - D₀/2 - D₁/2 + (c₀ - c₁)
 assign t1_threshold = 
     (CYCLE_PERIOD >> 2) - (D0_cycles >> 1) - (D1_cycles >> 1) 
     + (C0_cycles - C1_cycles);
 
-// t*₂ = 0.25 - D₀/2 + D₁/2
+// t*₂ = 0.25 - D₀/2 + D₁/2 + (c₀ + c₁)
 assign t2_threshold = 
     (CYCLE_PERIOD >> 2) - (D0_cycles >> 1) + (D1_cycles >> 1) 
     + (C0_cycles + C1_cycles);
 
-// t*₃ = 0.25 + D₀/2 - D₂/2
+// t*₃ = 0.25 + D₀/2 - D₂/2 + (-c₀ - c₂)
 assign t3_threshold = 
     (CYCLE_PERIOD >> 2) + (D0_cycles >> 1) - (D2_cycles >> 1)
-    + (-C0_cycles-C2_cycles);
+    - C0_cycles - C2_cycles;
 
-// t*₄ = 0.25 + D₀/2 + D₂/2
+// t*₄ = 0.25 + D₀/2 + D₂/2 + (-c₀ + c₂)
 assign t4_threshold = 
     (CYCLE_PERIOD >> 2) + (D0_cycles >> 1) + (D2_cycles >> 1)
-    + (-C0_cycles+C2_cycles);
+    - C0_cycles + C2_cycles;
 
 // t*₅ = 0.75 - D₀/2 - D₁/2
 assign t5_threshold = (3 * CYCLE_PERIOD >> 2) - (D0_cycles >> 1) - (D1_cycles >> 1);
@@ -112,7 +115,7 @@ assign t7_threshold = (3 * CYCLE_PERIOD >> 2) + (D0_cycles >> 1) - (D2_cycles >>
 // t*₈ = 0.75 + D₀/2 + D₂/2
 assign t8_threshold = (3 * CYCLE_PERIOD >> 2) + (D0_cycles >> 1) + (D2_cycles >> 1);
 
-// Clock buffer - same as led.v
+// Clock buffer
 `ifdef SYNTHESIS
     IBUFDS IBUFDS_inst(
         .O(sys_clk),
@@ -142,13 +145,13 @@ always @(posedge sys_clk) begin
         Q1 <= 1'b0;
     end
     else if (cycle_counter == 0) begin
-        Q1 <= 1'b0;  // Beginning of cycle: Turn OFF
+        Q1 <= 1'b0;
     end
     else if (cycle_counter == t1_threshold) begin
-        Q1 <= 1'b1;  // t*₁: Turn ON
+        Q1 <= 1'b1;
     end
     else if (cycle_counter == t5_threshold) begin
-        Q1 <= 1'b0;  // t*₅: Turn OFF
+        Q1 <= 1'b0;
     end
 end
 
@@ -158,13 +161,13 @@ always @(posedge sys_clk) begin
         Q2 <= 1'b0;
     end
     else if (cycle_counter == 0) begin
-        Q2 <= 1'b1;  // Beginning of cycle: Turn ON
+        Q2 <= 1'b1;
     end
     else if (cycle_counter == t1_threshold) begin
-        Q2 <= 1'b0;  // t*₁: Turn OFF
+        Q2 <= 1'b0;
     end
     else if (cycle_counter == t5_threshold) begin
-        Q2 <= 1'b1;  // t*₅: Turn ON
+        Q2 <= 1'b1;
     end
 end
 
@@ -174,13 +177,13 @@ always @(posedge sys_clk) begin
         Q3 <= 1'b0;
     end
     else if (cycle_counter == 0) begin
-        Q3 <= 1'b1;  // Beginning of cycle: Turn ON
+        Q3 <= 1'b1;
     end
     else if (cycle_counter == t2_threshold) begin
-        Q3 <= 1'b0;  // t*₂: Turn OFF
+        Q3 <= 1'b0;
     end
     else if (cycle_counter == t6_threshold) begin
-        Q3 <= 1'b1;  // t*₆: Turn ON
+        Q3 <= 1'b1;
     end
 end
 
@@ -190,13 +193,13 @@ always @(posedge sys_clk) begin
         Q4 <= 1'b0;
     end
     else if (cycle_counter == 0) begin
-        Q4 <= 1'b0;  // Beginning of cycle: Turn OFF
+        Q4 <= 1'b0;
     end
     else if (cycle_counter == t2_threshold) begin
-        Q4 <= 1'b1;  // t*₂: Turn ON
+        Q4 <= 1'b1;
     end
     else if (cycle_counter == t6_threshold) begin
-        Q4 <= 1'b0;  // t*₆: Turn OFF
+        Q4 <= 1'b0;
     end
 end
 
@@ -206,13 +209,13 @@ always @(posedge sys_clk) begin
         Q5 <= 1'b0;
     end
     else if (cycle_counter == 0) begin
-        Q5 <= 1'b0;  // Beginning of cycle: Turn OFF
+        Q5 <= 1'b0;
     end
     else if (cycle_counter == t3_threshold) begin
-        Q5 <= 1'b1;  // t*₃: Turn ON
+        Q5 <= 1'b1;
     end
     else if (cycle_counter == t7_threshold) begin
-        Q5 <= 1'b0;  // t*₇: Turn OFF
+        Q5 <= 1'b0;
     end
 end
 
@@ -222,13 +225,13 @@ always @(posedge sys_clk) begin
         Q6 <= 1'b0;
     end
     else if (cycle_counter == 0) begin
-        Q6 <= 1'b1;  // Beginning of cycle: Turn ON
+        Q6 <= 1'b1;
     end
     else if (cycle_counter == t3_threshold) begin
-        Q6 <= 1'b0;  // t*₃: Turn OFF
+        Q6 <= 1'b0;
     end
     else if (cycle_counter == t7_threshold) begin
-        Q6 <= 1'b1;  // t*₇: Turn ON
+        Q6 <= 1'b1;
     end
 end
 
@@ -238,13 +241,13 @@ always @(posedge sys_clk) begin
         Q7 <= 1'b0;
     end
     else if (cycle_counter == 0) begin
-        Q7 <= 1'b1;  // Beginning of cycle: Turn ON
+        Q7 <= 1'b1;
     end
     else if (cycle_counter == t4_threshold) begin
-        Q7 <= 1'b0;  // t*₄: Turn OFF
+        Q7 <= 1'b0;
     end
     else if (cycle_counter == t8_threshold) begin
-        Q7 <= 1'b1;  // t*₈: Turn ON
+        Q7 <= 1'b1;
     end
 end
 
@@ -254,13 +257,13 @@ always @(posedge sys_clk) begin
         Q8 <= 1'b0;
     end
     else if (cycle_counter == 0) begin
-        Q8 <= 1'b0;  // Beginning of cycle: Turn OFF
+        Q8 <= 1'b0;
     end
     else if (cycle_counter == t4_threshold) begin
-        Q8 <= 1'b1;  // t*₄: Turn ON
+        Q8 <= 1'b1;
     end
     else if (cycle_counter == t8_threshold) begin
-        Q8 <= 1'b0;  // t*₈: Turn OFF
+        Q8 <= 1'b0;
     end
 end
 
